@@ -115,6 +115,19 @@ getForEntity：返回对象为ResponseEntity对象，包含了响应中的一些
 （3）@Bean注解
 会实例化、配置并初始化一个新的对象，这个对象会由spring IoC 容器管理。
 
+### 注解的使用
+
+- @controller 控制器（注入服务）用于标注控制层，相当于struts中的action层
+- @service 服务（注入dao）用于标注服务层，主要用来进行业务的逻辑处理
+- @repository（实现dao访问）用于标注数据访问层，也可以说用于标注数据访问组件，即DAO组件
+- @Component （把普通pojo实例化到spring容器中，相当于配置文件中的<bean id="" class="">)，泛指各种组件，就是说当我们的类不属于各种归类的时候（不属于@Controller、@Services等的时候），我们就可以使用@Component来标注这个类。SpringBoot 在注入文件失败时，可能实例化类缺少@Component
+
+@Component和@bean的区别
+
+@Component注解表明一个类会作为组件类，并告知Spring要为这个类创建bean；@Bean注解告诉Spring这个方法将会返回一个对象，这个对象要注册为Spring应用上下文中的bean。通常方法体中包含了最终产生bean实例的逻辑。两者的目的是一样的，都是注册bean到Spring容器中。
+
+@Component（@Controller、@Service、@Repository）通常是通过类路径扫描来自动侦测以及自动装配到Spring容器中。而@Bean注解通常是我们在标有该注解的方法中定义产生这个bean的逻辑。@Component 作用于类，@Bean作用于方法
+
 ## 服务注册
 
 微服务之间的调用就像病人看医生一样，随着病人增多，管理起来就会很麻烦，所以需要一个门诊台，管理记录医生还有多少号，有多少病人，然后进行统一调度管理。
@@ -759,7 +772,7 @@ feign:
 #### 断路器工作流程
 
 - 根据我们设定的规则，如果触发断路器，断路器状态就会从`CLOSED`变成`OPEN`
--  `OPEN`状态，短期内**所有请求**都不能工作，即便是正确的请求。
+- `OPEN`状态，短期内**所有请求**都不能工作，即便是正确的请求。
 - 过了我们时间窗口期设定的时间后，断路器会变成`HALF-OPEN`状态，下一次请求会尝试着让它进入。如果请求失败断路器在这个时间窗口期内会重新进入`OPEN`状态，如果请求成功，断路器会进入`CLOSED`状态。如此循环往复。
 
 服务降级->进而熔断->恢复调用链路
@@ -816,6 +829,459 @@ public ServletRegistrationBean getServlet(){
 
 9001监控8001，在localhost:9001/hystrix页面上填写监控地址http://localhost:8001/hystrix.stream
 
-### 如何看？
+ 
+
+## 服务网关
+
+Zuul不推荐使用了
+
+### Gateway
+
+Cloud全家桶中有个很重要的组件就是网关，在1.x版本中都采用的Zuul网关；但在2.x版本中，zuul的升级一直跳票。Spring Cloud最后自己研发了一个网关替代Zuul，那就是SpringCloud Gateway。
+
+SpringCloud Gateway是Spring Cloud的一个全新项目，它旨在为微服务架构提供一种简单有效的统一的API路由管理方式。**为了提升网关性能，SpringCloud Gateway是基于WebFlux框架实现的，而WebFlux框架底层使用了高性能的Reactor模式通信框架Netty**，而Zuul是非Reactor模式的老版本，Zuul 1.x**基于Servlet 2.5使用阻塞架构**，它不支持任何长连接（如WebSocket），Zuul的设计模式和Nginx比较像，每次I/O操作都是从工作线程中选择一个执行，请求线程被阻塞到工作线程完成，但是差别是Nginx用C++实现，Zuul用Java实现，而JVM本身会有第一次加载较慢的情况，使得Zuul的性能相对较差。
+
+Spring Cloud Gateway的目标提供统一的路由方式且基于Filter链的方式提供了网关基本的功能。例如：安全，监控/指标，和限流。
+
+#### Gateway三大核心概念
+
+- Route（路由）：路由是构建网关的基本模块，它由ID，目标URI，一系列的断言和过滤器组成，如果断言为true，则匹配该路由。
+- Predicate（断言）：开发人员可以匹配HTTP请求中的所有内容，如果请求与断言相匹配则进行路由。
+- Filter（过滤）：指的是Spring框架中GatewayFilter的实例，使用过滤器，可以在请求被路由前或之后对请求进行修改。
+
+#### Gateway工作流程
+
+- 客户端向Gateway发出请求，然后在Gateway Handler Mapping中找到与请求相匹配的路由，将其转发到Gateway Web Handler。
+- Handler再通过指定的过滤器链来请求发送到我们实际的服务执行业务逻辑，然后返回。
+- Filter在"pre"类型的过滤器可以做参数校验，权限校验，流量监控，日志输出，协议转换等。在"post"类型的过滤器中可以做响应的内容，响应头的修改，日志的输出，流量监控等有着非常重要的作用。
+
+核心逻辑就是`路由转发+执行过滤链`
+
+#### 配置服务网关
+
+新建工程gateway9527
+
+**Pom**
+
+```xml
+        <!-- gateway -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-gateway</artifactId>
+        </dependency>
+        <!-- eureka client -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+        </dependency>
+```
+
+网关作为一种微服务也要注册进eureka。
+
+**application.yml**
+
+```yml
+server:
+  port: 9527
+
+spring:
+  application:
+    name: cloud-gateway
+  cloud:
+    gateway:
+      routes:
+        - id: payment_route             #路由ID，没有固定规则但要求唯一，建议配合服务名
+          uri: http://localhost:8001    #匹配后提供服务的路由地址
+          predicates:
+            - Path=/payment/get/**      #断言，路径相匹配的进行路由
+
+        - id: payment_route2             #路由ID，没有固定规则但要求唯一，建议配合服务名
+          uri: http://localhost:8001    #匹配后提供服务的路由地址
+          predicates:
+            - Path=/payment/lb/**      #断言，路径相匹配的进行路由
+
+eureka:
+  instance:
+    hostname: cloud-gateway-service
+  client: #微服务提供者provider注册进eureka服务列表内
+    register-with-eureka: true
+    fetch-registry: true
+    service-url:
+      defaultZone: http://eureka7001.com:7001/eureka,http://eureka7002.com:7002/eureka
+```
+
+网关没有业务类。
+
+**启动9527报错**
+
+```java
+Parameter 0 of method modifyResponseBodyGatewayFilterFactory in org.springframework.cloud.gateway.config.GatewayAutoConfiguration required a bean of type 'org.springframework.http.codec.ServerCodecConfigurer' that could not be found.
+```
+
+原因：依赖冲突，spring-cloud-starter-gateway与spring-boot-starter-web和spring-boot-starter-webflux依赖冲突
+
+解决：删掉web和actuator依赖
+
+**访问说明**
+
+- 添加网关之前访问：http://localhost:8001/payment/get/1
+- 添加网关之后访问：http://localhost:9527/payment/get/31
+
+#### Gateway网关路由配置的两种方式
+
+第一种就是前面的yml配置方式；第二种是在代码中注入RouteLocator的Bean
+
+业务需求：通过9527网关访问到外网的百度新闻网址
+
+添加一个配置类，重启应用即可
+
+```java
+@Configuration
+public class GetWayConfig {
+    @Bean
+    public RouteLocator customeRouteLocator(RouteLocatorBuilder routeLocatorBuilder){
+        RouteLocatorBuilder.Builder routes = routeLocatorBuilder.routes();
+
+        /*
+        * 配置了一个id为path_route_atguigu1的路由规则，
+        * 当访问地址http://localhost:9527/guonei时会自动转发到地址：http://news.baidu.com/guonei
+        * */
+        routes.route("path_route_atguigu1",
+                r -> r.path("/guonei").
+                uri("http://news.baidu.com/guonei")).build();
+        return routes.build();
+    }
+}
+```
 
 
+
+#### 通过微服务名实现动态路由
+
+目前问题：路由地址被写死，微服务通常以集群方式提供服务。因此需要从网关侧识别负载
+
+默认情况下Gateway会根据注册中心的服务列表，以注册中心上微服务名为路径创建动态路由进行转发，从而实现动态路由功能。
+
+修改application.yml
+
+```yml
+spring:
+  application:
+    name: cloud-gateway
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: true #开启从注册中心动态创建路由的功能，利用微服务名进行路由
+      routes:
+        - id: payment_route             #路由ID，没有固定规则但要求唯一，建议配合服务名
+          #uri: http://localhost:8001    #匹配后提供服务的路由地址
+          uri: lb://cloud-payment-service
+          predicates:
+            - Path=/payment/get/**      #断言，路径相匹配的进行路由
+
+        - id: payment_route2             #路由ID，没有固定规则但要求唯一，建议配合服务名
+          #uri: http://localhost:8001    #匹配后提供服务的路由地址
+          uri: lb://cloud-payment-service
+          predicates:
+            - Path=/payment/lb/**      #断言，路径相匹配的进行路由
+```
+
+**需要注意的是uri的协议为lb，表示启用Gateway的负载均衡功能。lb://serviceName时spring cloud gateway在微服务中自动为我们创建的负载均衡uri**
+
+#### predicate的使用
+
+Spring Cloud Gateway将路由匹配作为Spring WebFlux HandlerMapping基础架构的一部分。Spring Cloud Gateway包括许多内置的Route Predicate工厂。所有这些Predicate都与HTTP请求的不同属性匹配。多个Route Predicate工厂可以进行组合。
+
+Spring Cloud Gateway创建Route对象时，使用RoutePredicateFactory创建Predicate对象，Predicate对象可以赋值给Route。Spring Cloud Gateway包含许多内置的Route Predicate Factorier。
+
+所有这些谓词都匹配HTTP请求的不同属性。多种谓词工厂可以组合，并通过逻辑and。
+
+**常用的Route Predicate**
+
+```yml
+predicates:
+  - Path=/payment/lb/**      #断言，路径相匹配的进行路由
+  - After=2021-03-19T17:04:06.087+08:00[Asia/Shanghai] #表示在这个时间之后，请求路由才有效
+  #- Before=2021-03-19T17:04:06.087+08:00[Asia/Shanghai]
+  #- Between=2021-03-19T17:04:06.087+08:00[Asia/Shanghai]
+  #Cookie Route Predicate需要两个参数，一个是Cookie name，一个是正则表达式。路由规则会通过获取对应的Cookie name值和正则表达式去匹配，如果匹配上就会执行路由，如果没有则不执行。
+  - Cookie=username,zzyy
+  #请求头要有X-Request-Id属性并且值为整数的正则表达式
+  - Header=X-Request-Id,\d+
+```
+
+时间格式的获取可以写一个测试类（在test/java下创建测试类）打印时间。
+
+```java
+public class T2 {
+    public static void main(String[] args) {
+        ZonedDateTime zbj = ZonedDateTime.now(); //默认时区
+        System.out.println(zbj);
+        //2021-03-19T17:04:06.087+08:00[Asia/Shanghai]
+    }
+}
+```
+
+发送带cookie的get请求命令：
+
+```bash
+curl http://localhost:9527/payment/lb --cookie "username=zzyy"
+```
+
+发送带Header的get请求命令：
+
+```bash
+curl http://localhost:9527/payment/lb -H "X-Request-Id:123"
+```
+
+
+
+#### Filter的使用
+
+路由过滤器可用于修改进入的HTTP请求和返回的HTTP响应，路由过滤器只能指定路由进行使用。Spring Cloud Gateway内置了多种路由过滤器，他们都由GatewayFilter的工厂类来产生。
+
+用法和predicates类似：
+
+```yml
+filters:
+  - AddRequestParameter=X-Request-Id,1024 #过滤器工厂会在匹配的请求头加上一对请求头，名称为X-Request-Id值为1023
+```
+
+**自定义过滤器**
+
+新建一个类
+
+```java
+@Component
+@Slf4j
+public class MyLogGateWayFilter implements GlobalFilter, Ordered {
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        log.info("********come in MylogGatewayFilter: "+new Date());
+        //过滤逻辑，请求带有uname字段，并且不能为空
+        String uname = exchange.getRequest().getQueryParams().getFirst("uname");
+        if(uname == null){
+            log.info("*******用户名为null，非法用户！！");
+            exchange.getResponse().setStatusCode(HttpStatus.NOT_ACCEPTABLE);
+            return exchange.getResponse().setComplete();
+        }
+        //传给下一个过滤器
+        return chain.filter(exchange);
+    }
+
+    @Override
+    public int getOrder() {
+        return 0;
+    }
+}
+```
+
+
+
+## 服务配置
+
+微服务意味着要将单体应用中的业务拆分成一个个子服务，每个服务的粒度相对较小，因此系统中会出现大量的服务。由于每个服务都需要必要的配置信息才能运行，所以一套集中式的、动态的配置管理设施是必不可少的。
+
+SpringCloud提供了ConfigServer来解决这个问题，我们每一个微服务自己带着一个application.yml，上百个配置文件的管理......
+
+### SpringCloud Config分布式配置中心
+
+SpringCloud Config为微服务架构中的微服务提供集中化的外部配置支持，配置服务器为各个微服务应用的所有环境提供了一个`中心化的外部配置`。
+
+SpringCloud Config分为服务端和客户端两部分。
+
+服务端也称为分布式配置中心，它是一个独立的微服务应用，用来连接配置服务器并为客户端提供获取配置信息，加密/解密信息等访问接口。
+
+客户端则是通过指定的配置中心来管理应用资源，以及业务相关的配置内容，并在启动的时候从配置中心获取和加载配置信息。配置服务器默认采用git来存储配置信息，这样就有助于对环境配置进行版本管理，并且可以通过git客户端工具来方便的管理和访问配置内容。
+
+#### 能干嘛？
+
+1. 集中管理配置文件
+2. 不同环境不同配置
+3. 运行期间动态调整配置，不再需要在每个服务部署的机器上编写配置文件，服务会向配置中心统一拉取自己的配置
+4. 当配置发生变动时，服务不再需要重启即可感知到配置的变化并应用新的配置
+5. 将配置信息以REST接口的形式暴露
+
+#### 服务端搭建
+
+**前提：IDEA已经整合github，否则后面测试时会出错**
+
+1. 在github上新建一个名为springcloud-config的Repository，并克隆到本地
+
+2. 新建Module模块config-center-3344，它即为cloud的配置中心模块cloud config center
+
+   ```xml
+           <!-- config-server依赖 -->
+           <dependency>
+               <groupId>org.springframework.cloud</groupId>
+               <artifactId>spring-cloud-config-server</artifactId>
+           </dependency>
+   ```
+
+3. application.yml
+
+   ```yml
+   server:
+     port: 3344
+   
+   spring:
+     application:
+       name: cloud-config-center #注册进Eureka服务器的微服务名
+     cloud:
+       config:
+         server:
+           git:
+             uri: git@github.com:YRXING/springcloud-config.git #github上面的git仓库名
+             #搜索目录
+             search-paths:
+               - springcloud-config
+         #读取分支
+         label: main
+         
+   #服务注册到eureka地址
+   eureka:
+     client:
+       service-url: 
+         defaultZone: http://localhost:7001/eureka,http://localhsot:7002/eureka
+   
+   ```
+
+4. 主启动加入@EnableConfigServer注解,修改hosts文件：127.0.0.1 config-3344.com
+
+**关于启动ConfigCenter后报错Auth fail，是因为没有成功连上github**如果IDEA没有配置github，uri可以用https方式，指定用户和密码来连接：
+
+```yml
+spring:
+  application:
+    name: cloud-config-center #注册进Eureka服务器的微服务名
+  cloud:
+    config:
+      server:
+        git:
+          #uri: git@github.com:YRXING/springcloud-config.git #github上面的git仓库名
+          uri: https://github.com/YRXING/springcloud-config.git
+          #搜索目录
+          search-paths:
+            - springcloud-config
+          username: ****
+          password: ****
+      #读取分支
+      label: main
+```
+
+
+
+#### 配置读取规则
+
+```yml
+/{lable}/{application}-{profile}.yml #lable：分支
+/{application}-{profile}.yml				 #默认master分支
+/{application}/{profile}/{lable}		 #返回json字符串，需要自己解析
+```
+
+
+
+#### 客户端搭建
+
+1. 新建module config-client3355
+
+2. 添加依赖
+
+   ```xml
+           <!-- config-client依赖 -->
+           <dependency>
+               <groupId>org.springframework.cloud</groupId>
+               <artifactId>spring-cloud-starter-config</artifactId>
+           </dependency>
+   ```
+
+3. 新建bootstrap.yml
+
+   application.yml是用户级的资源配置项
+
+   Bootstrap.yml是系统级的，优先级更高，他们不会被本地配置覆盖。
+
+   Spring Cloud会创建一个"Bootstrap Context"，作为Spring应用的Application Context的父上下文。初始化的时候，Bootstrap Context负责从外部资源加载配置属性并解析配置。这两个上下文共享一个从外部获取的Environment。
+
+   `要将Client模块下的application.yml文件改为bootstrap.yml，这是很关键的`，因为bootstrap先加载。
+
+   ```yml
+   server:
+     port: 3355
+   
+   spring:
+     application:
+       name: config-client
+     cloud:
+       #config客户端配置
+       config:
+         label: main #分支名称
+         name: config #配置文件名称
+         profile: dev #读取的后缀
+         #以上三个读取：main分支上config-dev.yml的配置文件
+         uri: http://localhost:3344 #配置中心地址
+   eureka:
+     client:
+       service-url: 
+         defaultZone: http://localhost:7001/eureka
+   ```
+
+4. 主启动，业务类
+
+   ```java
+   @RestController
+   public class ConfigClientController {
+       @Value("${config.info}")
+       private String configInfo;
+       
+       @GetMapping("/configInfo")
+       public String getConfigInfo(){
+           return configInfo;
+       }
+   }
+   ```
+
+以上表示从配置中心的config-dev.yml读取config.info的信息。
+
+#### 客户端之动态刷新****
+
+**分布式配置动态刷新问题**：修改github上配置文件内容。刷新3344，发现配置中心立刻响应，刷新3355，发现ConfigCient客户端没有任何响应，除非自己重启或者重新加载。
+
+1. 修改3355模块pom，引入actuator依赖，这个插件含义是自己发生变化能够被别人监控到
+
+2. 修改yml，暴露监控端口
+
+   ```yml
+   #暴露监控端点
+   management:
+     endpoints:
+       web:
+         exposure:
+           include: "*"
+   ```
+
+3. 主启动添加@RefreshScope注解，具备刷新能力
+
+4. 此时想要获取新的内容还需要post请求刷新3355，相当于激活一下。
+
+   ```bash
+   curl -X POST "http://localhost:3355/actuator/refresh"
+   ```
+
+   此时刷新url后就能获取最新配置，避免了服务重启。
+
+假如有多个微服务客户端，每一个微服务都要执行一次post请求手动刷新？可否广播，一次通知，处处生效？能否定点刷新特定的机器？这些就是消息总线要做的事情
+
+
+
+## 服务总线
+
+在微服务架构中，通常会使用轻量级的消息代理来构建一个公用的消息主题，并让系统中所有微服务实例都连接上来。由于该主题中产生的消息会被所有实例监听和消费，所以称它为消息总线。在总线上的各个实例，都可以方便地广播一些需要让其他连接在该主题上的实例都知道的消息。
+
+### SpringCloud Bus分布式消息总线
+
+配合Spring Cloud Config使用可以实现配置的动态刷新。Spring Cloud Bus是用来将分布式系统的节点与轻量级消息系统链接起来的框架，它整合了java事件处理机制和消息中间件的功能（消息中间件不是Queue就是Topic），目前支持两种消息代理：RabbitMQ和kafka。
+
+基本原理：ConfigClient实例监听MQ中同一个topic（默认是SpringCloudBus）。当一个服务刷新数据的时候，它会把这个信息放入Topic中，这样其他监听同一Topic的服务就能得到通知，然后去更新自身的配置。
